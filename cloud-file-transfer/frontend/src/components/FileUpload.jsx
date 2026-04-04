@@ -1,4 +1,4 @@
-import { useState } from 'react';
+﻿import { useState } from 'react';
 import { uploadFile } from '../api';
 
 function formatBytes(bytes) {
@@ -58,7 +58,7 @@ function FileUpload({ onUploadSuccess }) {
     <div className="rounded-3xl border border-white/10 bg-slate-900/60 p-6 shadow-soft backdrop-blur">
       <h2 className="text-2xl font-semibold text-white">Upload a new file</h2>
       <p className="mt-2 text-sm text-slate-300">
-        Files are stored in Firebase Storage, and metadata is indexed in Firestore for retrieval.
+        Your file will be saved to Firebase Storage and linked to your Google account in Firestore.
       </p>
 
       <div className="mt-8 rounded-3xl border border-dashed border-brand-400/40 bg-brand-500/5 p-6">

@@ -1,10 +1,10 @@
-import os
+﻿import os
 import uuid
 from datetime import datetime, timedelta, timezone
 
 import firebase_admin
 from dotenv import load_dotenv
-from firebase_admin import credentials, firestore, storage
+from firebase_admin import auth, credentials, firestore, storage
 from werkzeug.utils import secure_filename
 
 load_dotenv()
@@ -15,6 +15,7 @@ SERVICE_ACCOUNT_PATH = os.getenv(
     os.path.join(os.path.dirname(BASE_DIR), "..", "firebase-key.json"),
 )
 FILES_COLLECTION = os.getenv("FIRESTORE_COLLECTION", "files")
+DOWNLOADS_COLLECTION = os.getenv("FIRESTORE_DOWNLOADS_COLLECTION", "downloads")
 SIGNED_URL_EXPIRATION_MINUTES = int(os.getenv("SIGNED_URL_EXPIRATION_MINUTES", "60"))
 
 
@@ -45,15 +46,62 @@ bucket = storage.bucket()
 def _format_timestamp(value):
     if value is None:
         return None
-    if hasattr(value, "timestamp"):
+    if hasattr(value, "astimezone"):
         return value.astimezone(timezone.utc).isoformat()
     return str(value)
 
 
-def upload_file(file):
+def _user_payload(user):
+    return {
+        "uid": user.get("uid"),
+        "email": user.get("email", ""),
+        "name": user.get("name") or user.get("email", "Unknown user"),
+        "picture": user.get("picture", ""),
+    }
+
+
+def _serialize_file(doc):
+    data = doc.to_dict() or {}
+    return {
+        "id": doc.id,
+        "filename": data.get("filename", "Unknown"),
+        "storage_path": data.get("storage_path", ""),
+        "size": int(data.get("size", 0)),
+        "uploaded_at": _format_timestamp(data.get("uploaded_at")),
+        "uploaded_by": data.get("uploaded_by", {}),
+    }
+
+
+def _serialize_download(doc):
+    data = doc.to_dict() or {}
+    return {
+        "id": doc.id,
+        "file_id": data.get("file_id", ""),
+        "filename": data.get("filename", "Unknown"),
+        "size": int(data.get("size", 0)),
+        "downloaded_at": _format_timestamp(data.get("downloaded_at")),
+        "storage_path": data.get("storage_path", ""),
+    }
+
+
+def verify_token(token):
+    try:
+        decoded = auth.verify_id_token(token)
+    except Exception as exc:
+        raise ValueError("Invalid or expired authentication token.") from exc
+
+    return {
+        "uid": decoded.get("uid"),
+        "email": decoded.get("email", ""),
+        "name": decoded.get("name", ""),
+        "picture": decoded.get("picture", ""),
+    }
+
+
+def upload_file(file, user):
     original_name = secure_filename(file.filename or "upload")
     extension = os.path.splitext(original_name)[1]
-    storage_name = f"uploads/{uuid.uuid4().hex}{extension}"
+    storage_name = f"uploads/{user['uid']}/{uuid.uuid4().hex}{extension}"
     stream = file.stream
     stream.seek(0, os.SEEK_END)
     size = stream.tell()
@@ -62,16 +110,17 @@ def upload_file(file):
     blob = bucket.blob(storage_name)
     blob.upload_from_file(stream, content_type=file.mimetype)
 
-    metadata = save_metadata(original_name, storage_name, size)
+    metadata = save_metadata(original_name, storage_name, size, user)
     return metadata
 
 
-def save_metadata(filename, url, size):
+def save_metadata(filename, storage_path, size, user):
     payload = {
         "filename": filename,
-        "storage_path": url,
+        "storage_path": storage_path,
         "size": int(size or 0),
         "uploaded_at": firestore.SERVER_TIMESTAMP,
+        "uploaded_by": _user_payload(user),
     }
     doc_ref = db.collection(FILES_COLLECTION).document()
     doc_ref.set(payload)
@@ -79,35 +128,51 @@ def save_metadata(filename, url, size):
     return {
         "id": doc_ref.id,
         "filename": filename,
-        "storage_path": url,
+        "storage_path": storage_path,
         "size": int(size or 0),
         "uploaded_at": datetime.now(timezone.utc).isoformat(),
+        "uploaded_by": _user_payload(user),
     }
 
 
-def get_files():
-    docs = (
-        db.collection(FILES_COLLECTION)
-        .order_by("uploaded_at", direction=firestore.Query.DESCENDING)
-        .stream()
-    )
-
-    results = []
-    for doc in docs:
-        data = doc.to_dict() or {}
-        results.append(
-            {
-                "id": doc.id,
-                "filename": data.get("filename", "Unknown"),
-                "storage_path": data.get("storage_path", ""),
-                "size": int(data.get("size", 0)),
-                "uploaded_at": _format_timestamp(data.get("uploaded_at")),
-            }
-        )
+def get_files(user_uid):
+    docs = db.collection(FILES_COLLECTION).where("uploaded_by.uid", "==", user_uid).stream()
+    results = [_serialize_file(doc) for doc in docs]
+    results.sort(key=lambda item: item.get("uploaded_at") or "", reverse=True)
     return results
 
 
-def get_download_url(file_id):
+def get_all_files():
+    docs = db.collection(FILES_COLLECTION).stream()
+    results = [_serialize_file(doc) for doc in docs]
+    results.sort(key=lambda item: item.get("uploaded_at") or "", reverse=True)
+    return results
+
+
+def save_download_activity(file_id, file_data, user):
+    payload = {
+        "file_id": file_id,
+        "filename": file_data.get("filename", "Unknown"),
+        "size": int(file_data.get("size", 0)),
+        "storage_path": file_data.get("storage_path", ""),
+        "downloaded_at": firestore.SERVER_TIMESTAMP,
+        "downloaded_by": _user_payload(user),
+    }
+    db.collection(DOWNLOADS_COLLECTION).document().set(payload)
+
+
+def get_user_downloads(user_uid):
+    docs = (
+        db.collection(DOWNLOADS_COLLECTION)
+        .where("downloaded_by.uid", "==", user_uid)
+        .stream()
+    )
+    results = [_serialize_download(doc) for doc in docs]
+    results.sort(key=lambda item: item.get("downloaded_at") or "", reverse=True)
+    return results
+
+
+def get_download_url(file_id, user):
     doc = db.collection(FILES_COLLECTION).document(file_id).get()
     if not doc.exists:
         raise ValueError("File not found.")
@@ -116,6 +181,8 @@ def get_download_url(file_id):
     storage_path = data.get("storage_path")
     if not storage_path:
         raise ValueError("Storage path missing for this file.")
+
+    save_download_activity(file_id, data, user)
 
     blob = bucket.blob(storage_path)
     expiration = datetime.utcnow() + timedelta(minutes=SIGNED_URL_EXPIRATION_MINUTES)
