@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { fetchDownloadLink, fetchDownloads, fetchFiles, fetchMyFiles } from '../api';
 import FileTable from '../components/FileTable';
 import ActivityList from '../components/ActivityList';
@@ -67,7 +67,7 @@ function Files({ refreshKey }) {
       { label: 'Downloads logged', value: String(downloads.length) },
       { label: 'Storage used', value: formatBytes(uploadedBytes) },
     ];
-  }, [downloads.length, myFiles, sharedFiles.length]);
+  }, [downloads, myFiles, sharedFiles]);
 
   return (
     <section className="space-y-6">
