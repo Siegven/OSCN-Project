@@ -1,4 +1,4 @@
-﻿import axios from 'axios';
+import axios from 'axios';
 import { getIdToken } from 'firebase/auth';
 import { auth } from './firebase';
 
