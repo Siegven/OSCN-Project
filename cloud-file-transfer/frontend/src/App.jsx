@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import Upload from './pages/Upload';
 import Files from './pages/Files';
@@ -68,7 +68,7 @@ function App() {
       }
     });
 
-    return unsubscribe;
+    return () => unsubscribe(); // Cleanup function to unsubscribe from the auth state change listener
   }, []);
 
   const handleGoogleSignIn = async () => {
