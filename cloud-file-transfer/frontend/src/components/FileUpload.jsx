@@ -1,4 +1,4 @@
-﻿import { useState } from 'react';
+import { useState } from 'react';
 import { uploadFile } from '../api';
 
 function formatBytes(bytes) {
